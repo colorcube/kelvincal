@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import QEvent, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
     QFontDatabase,
+    QFontMetricsF,
     QGuiApplication,
     QKeyEvent,
     QPainter,
     QPen,
     QRasterWindow,
+    QResizeEvent,
     QScreen,
 )
 
@@ -74,16 +78,25 @@ class WaylandPatchWindow(QRasterWindow):
                     "No screen found for connector {connector} (available: {available}).",
                 ).format(connector=connector, available=available)
             )
+        self.create()
         self.setScreen(target_screen)
-        self.setGeometry(target_screen.geometry())
+        self.resize(target_screen.size())
 
     def show_on_target_screen(self) -> None:
         """Opens the window in fullscreen mode on the bound Wayland QScreen."""
         target_screen = find_qscreen_for_connector(self.connector)
         if target_screen is not None:
-            self.setScreen(target_screen)
-            self.setGeometry(target_screen.geometry())
-        self.showFullScreen()
+            self.create()
+            if self.screen() is not target_screen:
+                self.setScreen(target_screen)
+            if not self.isVisible():
+                self.resize(target_screen.size())
+        if not (self.isVisible() and self.windowStates() & Qt.WindowState.WindowFullScreen):
+            self.showFullScreen()
+
+    def resizeEvent(self, ev: QResizeEvent) -> None:  # noqa: N802
+        super().resizeEvent(ev)
+        self.update()
 
     def set_patch_rgb(self, rgb: tuple[int, int, int], status_text: str | None = None,
                       progress: float | None = None) -> None:
@@ -360,9 +373,24 @@ class WaylandPatchWindow(QRasterWindow):
         font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
         p.setFont(font)
         p.setPen(DIM_TEXT)
-        line_h = p.fontMetrics().height()
-        bottom = QRect(20, self.height() - 16 - line_h, self.width() - 40, line_h)
+        fm = QFontMetricsF(font)
+        box_h = max(24.0, math.ceil(fm.height() * 1.6))
+        pad_x = max(28.0, round(self.width() * 0.025))
+        pad_y = max(24.0, round(self.height() * 0.032))
+        y = max(0.0, self.height() - pad_y - box_h)
+        avail_w = max(80.0, self.width() - 2.0 * pad_x)
+        esc_label = translate("PatchWindow", "Esc Cancel")
+        esc_w = math.ceil(fm.horizontalAdvance(esc_label)) + 8.0
+        p.drawText(
+            QRectF(self.width() - pad_x - esc_w, y, esc_w, box_h),
+            int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextSingleLine),
+            esc_label,
+        )
         if self.status_text:
-            p.drawText(bottom, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.status_text)
-        p.drawText(bottom, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                   translate("PatchWindow", "Esc Cancel"))
+            left_w = max(40.0, avail_w - esc_w - 20.0)
+            elided = fm.elidedText(self.status_text, Qt.TextElideMode.ElideRight, left_w)
+            p.drawText(
+                QRectF(pad_x, y, left_w, box_h),
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextSingleLine),
+                elided,
+            )

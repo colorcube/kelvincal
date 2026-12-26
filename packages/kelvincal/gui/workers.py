@@ -207,33 +207,71 @@ class QtCalibrationObserver(QObject, CalibrationObserver):
 
 
 class QtMeasurementReviewer(QObject):
-    """Controller `reviewer` callable: shows `OutlierDialog` in the GUI thread and returns its decision."""
+    """Controller `reviewer` callable: shows `OutlierDialog` in the GUI thread and returns its decision.
+
+    Uses a normal `QueuedConnection` + `QDialog.open()` + `threading.Event` instead of a nested
+    `QDialog.exec()` inside a `BlockingQueuedConnection` slot, avoiding Wayland/PySide6 nested-loop
+    re-entrancy crashes and keeping `CancelToken` responsive while the dialog is open.
+    """
 
     _request = Signal(object, int)
 
-    def __init__(self, parent_widget, before_dialog: Callable[[], None] | None = None) -> None:  # noqa: ANN001
-        super().__init__()
+    def __init__(
+        self,
+        parent_widget,  # noqa: ANN001
+        before_dialog: Callable[[], None] | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None:
+        super().__init__(parent_widget)
         self._parent_widget = parent_widget
         self._before_dialog = before_dialog
+        self._cancel = cancel
+        self._done = threading.Event()
         self._decision = ""
-        self._request.connect(self._ask, Qt.ConnectionType.BlockingQueuedConnection)
+        self._active_dialog = None
+        self._request.connect(self._open_async, Qt.ConnectionType.QueuedConnection)
 
     def __call__(self, check, attempt: int) -> str:  # noqa: ANN001 - MeasurementCheck
+        from kelvincal.gui.controller import REVIEW_CANCEL
+
         if QThread.currentThread() == self.thread():
-            self._ask(check, attempt)
-        else:
-            self._request.emit(check, attempt)
+            self._exec_sync(check, attempt)
+            return self._decision
+        self._done.clear()
+        self._decision = REVIEW_CANCEL
+        self._request.emit(check, attempt)
+        while not self._done.wait(0.1):
+            if self._cancel is not None and self._cancel.cancelled:
+                return REVIEW_CANCEL
         return self._decision
 
-    @Slot(object, int)
-    def _ask(self, check, attempt: int) -> None:  # noqa: ANN001
-        from kelvincal.gui.outlier_dialog import OutlierDialog  # GUI-only import
+    def _exec_sync(self, check, attempt: int) -> None:  # noqa: ANN001
+        from kelvincal.gui.outlier_dialog import OutlierDialog
 
         if self._before_dialog is not None:
             self._before_dialog()
         dlg = OutlierDialog(check, attempt, self._parent_widget)
         dlg.exec()
         self._decision = dlg.decision
+
+    @Slot(object, int)
+    def _open_async(self, check, attempt: int) -> None:  # noqa: ANN001
+        from kelvincal.gui.outlier_dialog import OutlierDialog
+
+        if self._before_dialog is not None:
+            self._before_dialog()
+        dlg = OutlierDialog(check, attempt, self._parent_widget)
+        dlg.setWindowModality(Qt.WindowModality.WindowModal)
+        self._active_dialog = dlg
+
+        def finished(_code: int) -> None:
+            self._decision = dlg.decision
+            self._active_dialog = None
+            dlg.deleteLater()
+            self._done.set()
+
+        dlg.finished.connect(finished)
+        dlg.open()
 
 
 class CalibrationThread(QThread):

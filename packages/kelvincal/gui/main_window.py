@@ -765,7 +765,7 @@ class KelvinCalMainWindow(QMainWindow):
             display_type_label=measurement_mode(disp)[1],
             color_observer=obs_key,
             # the fullscreen patch window would cover the dialog on single-monitor setups
-            reviewer=QtMeasurementReviewer(self, before_dialog=lambda: patch.window.hide()),
+            reviewer=QtMeasurementReviewer(self, before_dialog=patch.close, cancel=cancel),
         )
         thread = CalibrationThread(controller, job, self)
 

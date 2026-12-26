@@ -70,6 +70,31 @@ class PatchWindowRenderTest(unittest.TestCase):
         self.assertEqual(img.pixelColor(centre).getRgb()[:3], (255, 255, 255))
         win.deleteLater()
 
+    def test_bottom_status_not_clipped_under_fractional_scaling(self) -> None:
+        win = WaylandPatchWindow(connector=QGuiApplication.primaryScreen().name())
+        win.resize(1280, 720)
+        win.show_crosshair = False
+        win.current_rgb = (0, 0, 0)
+        win.status_text = "Phase 1a · Contrast 65% (gjpqy)"
+        win.progress = None
+        dpr = 1.5
+        img = QImage(int(1280 * dpr), int(720 * dpr), QImage.Format.Format_RGB32)
+        img.setDevicePixelRatio(dpr)
+        img.fill(0)
+        p = QPainter(img)
+        win._paint_measurement(p)
+        p.end()
+        # Verify text is visible in the lower-left quadrant AND keeps a clean black margin (>= 30 phys px)
+        # from the bottom and left screen edges so fractional scaling / overscan does not cut it in half.
+        nonblack_y = [
+            y for y in range(int(500 * dpr), img.height())
+            for x in range(0, int(500 * dpr))
+            if (img.pixel(x, y) & 0xFFFFFF) != 0
+        ]
+        self.assertTrue(nonblack_y, "lower-left status text must be rendered")
+        self.assertLess(max(nonblack_y), img.height() - 30)
+        win.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

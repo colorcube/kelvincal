@@ -62,6 +62,59 @@ class TestCalibrationThread(unittest.TestCase):
         self.assertEqual(steps, [])
         patch.dispose()
 
+    def test_measurement_reviewer_async_from_worker_thread(self) -> None:
+        import threading
+
+        from PySide6.QtWidgets import QWidget
+
+        from kelvincal.argyll.ti3_check import MeasurementCheck, Outlier, Ti3Patch
+        from kelvincal.gui.controller import REVIEW_ACCEPT, REVIEW_CANCEL
+        from kelvincal.gui.workers import QtMeasurementReviewer
+
+        parent = QWidget()
+        cancel = CancelToken()
+        hidden: list[bool] = []
+        reviewer = QtMeasurementReviewer(parent, before_dialog=lambda: hidden.append(True), cancel=cancel)
+        check = MeasurementCheck(
+            scores=[0.4, 6.2],
+            outliers=[Outlier(Ti3Patch(1, "2", (50.0, 50.0, 50.0), (20.0, 20.0, 20.0)), 6.2)],
+            threshold=3.5,
+        )
+        result: dict[str, str] = {}
+
+        def worker() -> None:
+            result["decision"] = reviewer(check, 0)
+            QTimer.singleShot(0, self.app.quit)
+
+        def accept_when_open() -> None:
+            dlg = reviewer._active_dialog
+            if dlg is None:
+                QTimer.singleShot(20, accept_when_open)
+                return
+            dlg._done(REVIEW_ACCEPT)
+
+        t = threading.Thread(target=worker)
+        t.start()
+        QTimer.singleShot(20, accept_when_open)
+        QTimer.singleShot(5000, self.app.quit)
+        self.app.exec()
+        t.join(timeout=2.0)
+        self.assertEqual(hidden, [True])
+        self.assertEqual(result.get("decision"), REVIEW_ACCEPT)
+
+        # Cancelling while the dialog is open unblocks the worker thread immediately with REVIEW_CANCEL
+        result.clear()
+        t2 = threading.Thread(target=worker)
+        t2.start()
+        QTimer.singleShot(40, cancel.cancel)
+        QTimer.singleShot(5000, self.app.quit)
+        self.app.exec()
+        t2.join(timeout=2.0)
+        self.assertEqual(result.get("decision"), REVIEW_CANCEL)
+        if reviewer._active_dialog is not None:
+            reviewer._active_dialog.close()
+        parent.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()
