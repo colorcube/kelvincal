@@ -146,6 +146,10 @@
         <translation>Sensor kalibrieren: Schutzkappe schließen (bzw. auf die Kalibrierkachel setzen) und Leertaste drücken</translation>
     </message>
     <message>
+        <source>Calibrating sensor …</source>
+        <translation>Kalibriere Sensor …</translation>
+    </message>
+    <message>
         <source>Remove the cap, place the sensor in the centre of the crosshair, then press Space</source>
         <translation>Kappe abnehmen, Sensor mittig auf das Fadenkreuz legen und Leertaste drücken</translation>
     </message>
@@ -204,6 +208,14 @@
     <message>
         <source>⚠ Could not verify DDC readback: {exc}</source>
         <translation>⚠ DDC-Rückleseprüfung fehlgeschlagen: {exc}</translation>
+    </message>
+    <message>
+        <source>Measurement file contains {count} invalid (NaN/non-numeric) sensor reading(s). Make sure the sensor&apos;s dark calibration was performed with the cap closed and the sensor was placed properly on the screen.</source>
+        <translation>Messdatei enthält {count} ungültige (NaN/nicht-numerische) Sensormesswert(e). Bitte sicherstellen, dass die Dunkelkalibrierung mit geschlossener Schutzkappe durchgeführt wurde und der Sensor sauber auf dem Bildschirm auflag.</translation>
+    </message>
+    <message>
+        <source>Measurement file contains no valid patches.</source>
+        <translation>Messdatei enthält keine gültigen Messfelder.</translation>
     </message>
     <message>
         <source>Re-measuring {count} isolated outlier(s) automatically once …</source>

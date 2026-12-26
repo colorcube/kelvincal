@@ -318,6 +318,7 @@ class CalibrationController:
                 if not ok:
                     self.cancel.cancel()
                     return False
+                self.patch_display.show_patch((0, 0, 0), translate("Controller", "Calibrating sensor …"))
                 needs_replacement = True
                 return True
             if not needs_replacement:
@@ -643,6 +644,15 @@ class CalibrationController:
         """Checks the dispread data for outliers (mockup 1i) and re-measures them on request."""
         text = ti3_path.read_text(encoding="latin-1")
         data = parse_ti3(text)
+        if data.invalid_patches > 0:
+            raise RuntimeError(translate(
+                "Controller",
+                "Measurement file contains {count} invalid (NaN/non-numeric) sensor reading(s). "
+                "Make sure the sensor's dark calibration was performed with the cap closed and the "
+                "sensor was placed properly on the screen.",
+            ).format(count=data.invalid_patches))
+        if not data.patches:
+            raise RuntimeError(translate("Controller", "Measurement file contains no valid patches."))
         check = check_measurements(data)
         if check.ok:
             return
@@ -665,6 +675,13 @@ class CalibrationController:
             else:
                 auto_retried = True
                 candidate_data = parse_ti3(candidate_text)
+                if candidate_data.invalid_patches > 0:
+                    raise RuntimeError(translate(
+                        "Controller",
+                        "Measurement file contains {count} invalid (NaN/non-numeric) sensor reading(s). "
+                        "Make sure the sensor's dark calibration was performed with the cap closed and the "
+                        "sensor was placed properly on the screen.",
+                    ).format(count=candidate_data.invalid_patches))
                 candidate_check = check_measurements(candidate_data)
                 if candidate_check.ok:
                     ti3_path.write_text(candidate_text, encoding="latin-1")
@@ -683,6 +700,13 @@ class CalibrationController:
         for attempt in range(MAX_REVIEW_ROUNDS):
             if attempt:
                 data = parse_ti3(text)
+                if data.invalid_patches > 0:
+                    raise RuntimeError(translate(
+                        "Controller",
+                        "Measurement file contains {count} invalid (NaN/non-numeric) sensor reading(s). "
+                        "Make sure the sensor's dark calibration was performed with the cap closed and the "
+                        "sensor was placed properly on the screen.",
+                    ).format(count=data.invalid_patches))
                 check = check_measurements(data)
                 if check.ok:
                     self.observer.status(translate("Controller", "Re-measured patches are plausible now."))
@@ -822,6 +846,7 @@ class CalibrationController:
         target_dir = out_dir or Path(tempfile.mkdtemp(prefix="kelvincal_dispcal_"))
         safe_name = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in config.monitor_name)
         base_path = target_dir / f"KelvinCal_{safe_name}"
+        self._restore_active_view = None
         try:
             cal_path = run_dispcal(
                 base_path=base_path,
@@ -872,6 +897,7 @@ class CalibrationController:
             self.observer.phase_finished(PHASE_MEASURE)
             self.observer.phase_started(PHASE_PROFILE)
 
+        self._restore_active_view = None
         try:
             staged = CalibrationPipeline(cfg).generate_staged_profile(
                 update_patch_fn=on_patch,

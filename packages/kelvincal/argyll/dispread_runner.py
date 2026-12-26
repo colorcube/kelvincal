@@ -122,6 +122,7 @@ def run_argyll_with_patch_hook(
     reader.start()
 
     patch_idx = 0
+    needs_reposition = False
     try:
         while proc.poll() is None:
             if cancel_check is not None and cancel_check():
@@ -129,8 +130,10 @@ def run_argyll_with_patch_hook(
             with lock:
                 prompt = prompts.pop(0) if prompts else None
             if prompt is not None:
-                if on_prompt is not None and not on_prompt(prompt_kind(prompt), prompt):
+                kind = prompt_kind(prompt)
+                if on_prompt is not None and not on_prompt(kind, prompt):
                     raise PipelineCancelled()
+                needs_reposition = kind == PROMPT_CALIBRATE
                 os.write(tty_master, b" ")
             rlist, _, _ = select.select([server], [], [], 0.05)
             if server not in rlist:
@@ -139,6 +142,12 @@ def run_argyll_with_patch_hook(
             try:
                 parts = conn.recv(128).decode("utf-8", errors="replace").split()
                 if len(parts) >= 3:
+                    if needs_reposition:
+                        # `-Y p` makes dispread skip its own "Place instrument back on test window"
+                        # prompt after dark/reference calibration; prompt before displaying the patch.
+                        needs_reposition = False
+                        if on_prompt is not None and not on_prompt(PROMPT_PLACE, ""):
+                            raise PipelineCancelled()
                     rgb = (int(float(parts[0])), int(float(parts[1])), int(float(parts[2])))
                     patch_idx += 1
                     on_rgb(rgb, patch_idx)

@@ -221,6 +221,43 @@ class TestSpotreadSession(unittest.TestCase):
             ["patch:128", f"prompt:{PROMPT_CALIBRATE}", f"prompt:{PROMPT_PLACE}", "patch:128"],
         )
 
+    def test_dispread_hook_prompts_reposition_after_dark_calibration(self) -> None:
+        """Simulates `dispread -Y p` on Spyder X: after PROMPT_CALIBRATE it calls the patch hook directly."""
+        from kelvincal.argyll.dispread_runner import (
+            PROMPT_CALIBRATE,
+            PROMPT_PLACE,
+            run_argyll_with_patch_hook,
+        )
+
+        script = (
+            "import os, subprocess, sys, tty\n"
+            "tty.setcbreak(0)\n"
+            "hook_cmd = sys.argv[1]\n"
+            "sys.stdout.write('Place cap on the instrument, or place on a dark surface,\\n'\n"
+            "                 ' and then hit any key to continue,\\n'\n"
+            "                 ' or hit Esc or Q to abort: ')\n"
+            "sys.stdout.flush()\n"
+            "os.read(0, 1)\n"
+            "sys.stdout.write('Calibration complete\\n')\n"
+            "sys.stdout.flush()\n"
+            "subprocess.check_call([*hook_cmd.split(), '255', '255', '255'])\n"
+        )
+        events: list[str] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_tool = Path(tmp) / "fake_dispread.py"
+            fake_tool.write_text(script, encoding="utf-8")
+            run_argyll_with_patch_hook(
+                cmd_builder=lambda hook_cmd: [sys.executable, str(fake_tool), hook_cmd],
+                staging_dir=Path(tmp),
+                tool_name="dispread",
+                on_rgb=lambda rgb, idx: events.append(f"patch:{idx}:{rgb[0]}"),
+                on_prompt=lambda kind, _text: (events.append(f"prompt:{kind}"), True)[1],
+            )
+        self.assertEqual(
+            events,
+            [f"prompt:{PROMPT_CALIBRATE}", f"prompt:{PROMPT_PLACE}", "patch:1:255"],
+        )
+
 
 def _spin(ms: int = 100) -> None:
     loop = QEventLoop()

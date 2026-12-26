@@ -114,6 +114,18 @@ class Ti3CheckTest(unittest.TestCase):
         self.assertEqual(data.apply_cal((100.0, 100.0, 100.0)), (255, round(0.8 * 255), round(0.6 * 255)))
         self.assertEqual(data.apply_cal((50.0, 50.0, 50.0)), (round(0.5 * 255), round(0.4 * 255), round(0.3 * 255)))
 
+    def test_parse_ti3_counts_invalid_and_non_finite_readings(self) -> None:
+        text = build_ti3()
+        lines = text.splitlines()
+        # Replace XYZ values on the first two patches with NaN / non-numeric and Inf
+        for idx, bad in ((13, ("nan", "-nan", "10.0")), (14, ("inf", "10.0", "10.0"))):
+            parts = lines[idx].split()
+            parts[4:7] = bad
+            lines[idx] = " ".join(parts)
+        data = parse_ti3("\n".join(lines) + "\n")
+        self.assertEqual(data.invalid_patches, 2)
+        self.assertEqual(len(data.patches), len(parse_ti3(text).patches) - 2)
+
 
 class _Sensor:
     """spotread stand-in: measures the simulated display in absolute cd/m²."""
@@ -257,6 +269,24 @@ class ReviewLoopTest(unittest.TestCase):
     def test_cancel_stops_the_pipeline(self) -> None:
         _initial, _text, _sensor, _calls, error = self._run([REVIEW_CANCEL], [20, 40, 60, 80])
         self.assertEqual(type(error).__name__, "PipelineCancelled")
+
+    def test_invalid_nan_ti3_raises_clear_error(self) -> None:
+        ctl = CalibrationController(
+            display=DisplayInfo(connector="DP-1", drm_card_connector="c", edid_hash="x", i2c_bus=1),
+            compositor=None,  # type: ignore[arg-type]
+            patch_display=_Patch(),  # type: ignore[arg-type]
+            sensor_factory=lambda _ccss: _Sensor(),  # type: ignore[arg-type,return-value]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "nan.ti3"
+            lines = build_ti3().splitlines()
+            parts = lines[13].split()
+            parts[4] = "-nan"
+            lines[13] = " ".join(parts)
+            path.write_text("\n".join(lines) + "\n", encoding="latin-1")
+            with self.assertRaises(RuntimeError) as ctx:
+                ctl._review_measurements(path)
+            self.assertIn("invalid", str(ctx.exception).lower())
 
 
 if __name__ == "__main__":

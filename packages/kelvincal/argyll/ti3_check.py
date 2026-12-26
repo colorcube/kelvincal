@@ -36,6 +36,7 @@ class Ti3Data:
     patches: list[Ti3Patch]
     keywords: dict[str, str] = field(default_factory=dict)
     cal_curves: list[tuple[float, float, float, float]] = field(default_factory=list)  # (RGB_I, RGB_R, RGB_G, RGB_B) in 0..1
+    invalid_patches: int = 0
 
     @property
     def normalised(self) -> bool:
@@ -98,6 +99,7 @@ def parse_ti3(text: str) -> Ti3Data:
     keywords: dict[str, str] = {}
     patches: list[Ti3Patch] = []
     cal_curves: list[tuple[float, float, float, float]] = []
+    invalid_patches = 0
     section = ""
     table_idx = 0
     for raw in text.splitlines():
@@ -120,14 +122,20 @@ def parse_ti3(text: str) -> Ti3Data:
             row = dict(zip(fields, line.split()))
             if table_idx == 0:
                 try:
-                    patches.append(Ti3Patch(
-                        index=len(patches),
-                        sample_id=row.get("SAMPLE_ID", str(len(patches) + 1)),
-                        rgb=(float(row["RGB_R"]), float(row["RGB_G"]), float(row["RGB_B"])),
-                        xyz=(float(row["XYZ_X"]), float(row["XYZ_Y"]), float(row["XYZ_Z"])),
-                    ))
+                    rgb = (float(row["RGB_R"]), float(row["RGB_G"]), float(row["RGB_B"]))
+                    xyz = (float(row["XYZ_X"]), float(row["XYZ_Y"]), float(row["XYZ_Z"]))
                 except (KeyError, ValueError):
+                    invalid_patches += 1
                     continue
+                if not all(math.isfinite(v) for v in (*rgb, *xyz)):
+                    invalid_patches += 1
+                    continue
+                patches.append(Ti3Patch(
+                    index=len(patches),
+                    sample_id=row.get("SAMPLE_ID", str(len(patches) + 1)),
+                    rgb=rgb,
+                    xyz=xyz,
+                ))
             elif "RGB_I" in row and "RGB_R" in row and "RGB_G" in row and "RGB_B" in row:
                 try:
                     cal_curves.append((
@@ -142,7 +150,7 @@ def parse_ti3(text: str) -> Ti3Data:
             m = _KEYWORD.match(line)
             if m:
                 keywords[m.group(1)] = m.group(2)
-    return Ti3Data(patches, keywords, cal_curves)
+    return Ti3Data(patches, keywords, cal_curves, invalid_patches=invalid_patches)
 
 
 def replace_xyz(text: str, new_xyz: dict[str, tuple[float, float, float]]) -> str:
