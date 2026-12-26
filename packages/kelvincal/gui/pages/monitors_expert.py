@@ -114,6 +114,7 @@ class MonitorsExpertPage(QWidget):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setMinimumHeight(200)
         content = QWidget()
         scroll.setWidget(content)
         steps = QVBoxLayout(content)
@@ -130,6 +131,7 @@ class MonitorsExpertPage(QWidget):
         steps.addWidget(self._build_phases())
         steps.addStretch(1)
         self.vsplit.addWidget(scroll)
+        self.vsplit.setCollapsible(0, False)
         self.log = LogPanel()
         self.log.layout().setContentsMargins(16, 0, 16, 0)  # directly in the splitter so collapsing frees space
         self.vsplit.addWidget(self.log)
@@ -468,10 +470,28 @@ class MonitorsExpertPage(QWidget):
         self.btn_all.setEnabled(has_ddc if is_ddc_wf else can_measure)
         self.selector.setEnabled(not self._busy)
 
+    def _ensure_visible_upper_pane(self) -> None:
+        """Restores a sane splitter split if the upper pane was ever collapsed to 0 px."""
+        sizes = self.vsplit.sizes()
+        if len(sizes) >= 2 and sizes[0] <= 0:
+            total = sum(sizes)
+            if total > 0:
+                top = max(200, int(total * 0.75))
+                self.vsplit.setSizes([top, max(60, total - top)])
+            else:
+                self.vsplit.setSizes([600, 180])
+
+    def showEvent(self, event) -> None:  # noqa: ANN001, N802
+        super().showEvent(event)
+        if self.vsplit.sizes()[0] <= 0:
+            self._ensure_visible_upper_pane()
+
     # ------------------------------------------------------------------ settings
 
     def save_settings(self, st: QSettings) -> None:
-        st.setValue("expert/steps_vsplit", self.vsplit.saveState())
+        sizes = self.vsplit.sizes()
+        if len(sizes) >= 2 and sizes[0] > 0 and sum(sizes) > 0:
+            st.setValue("expert/steps_vsplit", self.vsplit.saveState())
         st.setValue("expert/log_expanded", self.log.isExpanded())
         p = self.parameters()
         st.setValue("params/target", self.combo_target.currentData())
@@ -491,6 +511,7 @@ class MonitorsExpertPage(QWidget):
         state = st.value("expert/steps_vsplit")  # new key: the former layout's state does not fit
         if state is not None:
             self.vsplit.restoreState(state)
+            self._ensure_visible_upper_pane()
         self.log.setExpanded(str(st.value("expert/log_expanded", "false")).lower() == "true")
         target_key = st.value("params/target")
         if target_key:

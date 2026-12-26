@@ -360,6 +360,9 @@ class KelvinCalMainWindow(QMainWindow):
         state = st.value("presets/splitter")
         if state is not None:
             self.page_presets.splitter.restoreState(state)
+            sizes = self.page_presets.splitter.sizes()
+            if len(sizes) >= 2 and sum(sizes) > 0 and any(s <= 0 for s in sizes):
+                self.page_presets.splitter.setSizes([1, 2])
         self.selected_connector = str(st.value("params/connector", ""))
         self.page_simple.set_target_key(str(st.value("simple/target", "photo")))
         self.set_mode(int(st.value("window/mode", MODE_SIMPLE)))
@@ -370,7 +373,9 @@ class KelvinCalMainWindow(QMainWindow):
         st.setValue("window/geometry", self.saveGeometry())
         st.setValue("window/mode", self.mode)
         st.setValue("window/nav", max(0, self.nav.currentRow()))
-        st.setValue("presets/splitter", self.page_presets.splitter.saveState())
+        sizes = self.page_presets.splitter.sizes()
+        if len(sizes) >= 2 and all(s > 0 for s in sizes):
+            st.setValue("presets/splitter", self.page_presets.splitter.saveState())
         st.setValue("params/connector", self.selected_connector)
         st.setValue("simple/target", self.page_simple.current_target().key)
         self.page_expert.save_settings(st)

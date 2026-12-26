@@ -84,21 +84,26 @@ class LogPanel(QWidget):
             return
         splitter = self.parentWidget() if isinstance(self.parentWidget(), QSplitter) else None
         if not expanded and splitter is not None:
-            self._splitter_sizes = splitter.sizes()
+            cur = splitter.sizes()
+            if sum(cur) > 0 and cur[0] > 0:
+                self._splitter_sizes = cur
         self._expanded = expanded
         self.view.setVisible(expanded)
         self._update_header()
         if expanded:
             self.setMaximumHeight(QWIDGETSIZE_MAX)
             if splitter is not None:
-                sizes = self._splitter_sizes or splitter.sizes()
-                idx = splitter.indexOf(self)
-                minimum = 6 * self.fontMetrics().lineSpacing()
-                if sizes[idx] < minimum:  # e.g. state saved while collapsed
-                    other = max(range(len(sizes)), key=lambda i: -1 if i == idx else sizes[i])
-                    sizes[other] = max(0, sizes[other] - (minimum * 2 - sizes[idx]))
-                    sizes[idx] = minimum * 2
-                splitter.setSizes(sizes)
+                sizes = list(self._splitter_sizes or splitter.sizes())
+                if sum(sizes) > 0:
+                    idx = splitter.indexOf(self)
+                    minimum = 6 * self.fontMetrics().lineSpacing()
+                    if sizes[idx] < minimum:  # e.g. state saved while collapsed
+                        other = max(range(len(sizes)), key=lambda i: -1 if i == idx else sizes[i])
+                        total = sum(sizes)
+                        keep_other = min(200, max(1, total - minimum))
+                        sizes[other] = max(keep_other, sizes[other] - (minimum * 2 - sizes[idx]))
+                        sizes[idx] = max(1, total - sizes[other])
+                    splitter.setSizes(sizes)
         else:
             self.setMaximumHeight(self.toggle.sizeHint().height() + 2)
         self.expandedChanged.emit(expanded)

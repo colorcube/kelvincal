@@ -253,6 +253,41 @@ class TestMainWindow(unittest.TestCase):
         self.assertEqual(refreshes, [True])
         win.close()
 
+    def test_expert_tab_not_collapsed_after_closing_from_simple_mode(self) -> None:
+        """Closing on Simple tab before opening Expert must not persist a 0-height Expert upper pane."""
+        theme = ThemeManager(self.app)
+        win1 = mw.KelvinCalMainWindow(theme)
+        win1.show()
+        _spin(200)
+        win1.set_mode(mw.MODE_SIMPLE)
+        win1._save_settings()
+        win1.close()
+
+        win2 = mw.KelvinCalMainWindow(theme)
+        win2.resize(1000, 700)
+        win2.show()
+        win2.set_mode(mw.MODE_EXPERT)
+        _spin(200)
+        self.assertGreater(win2.page_expert.vsplit.sizes()[0], 0)
+        win2.close()
+
+    def test_expert_tab_heals_corrupted_zero_upper_splitter_state(self) -> None:
+        """A corrupted v0.3.2 splitter state ([0, 476]) stored in QSettings must auto-heal on restore."""
+        from kelvincal.gui.pages.monitors_expert import MonitorsExpertPage
+
+        broken = MonitorsExpertPage()
+        broken.log.setExpanded(True)
+        QSettings().setValue("expert/steps_vsplit", broken.vsplit.saveState())
+        broken.deleteLater()
+
+        win = mw.KelvinCalMainWindow(ThemeManager(self.app))
+        win.resize(1000, 700)
+        win.show()
+        win.set_mode(mw.MODE_EXPERT)
+        _spin(200)
+        self.assertGreater(win.page_expert.vsplit.sizes()[0], 0)
+        win.close()
+
 
 class TestThemeAndInstruments(unittest.TestCase):
     def test_breeze_dark_palette(self) -> None:
