@@ -22,22 +22,36 @@ from kelvincal.argyll import processes
 from kelvincal.argyll.processes import PipelineCancelled, terminate
 from kelvincal.core.i18n import translate
 
-__all__ = ["PipelineCancelled", "run_dispread", "terminate"]
+__all__ = [
+    "PROMPT_CALIBRATE",
+    "PROMPT_PLACE",
+    "PipelineCancelled",
+    "is_argyll_prompt",
+    "prompt_kind",
+    "run_argyll_with_patch_hook",
+    "run_dispread",
+    "terminate",
+]
 
-_PROMPT_RE = re.compile(r"any (other )?key to continue", re.IGNORECASE)
+_PROMPT_RE = re.compile(r"any (other )?key to (continue|retry)", re.IGNORECASE)
 _CALIBRATION_RE = re.compile(r"calibrat|cap on|reference|dark surface", re.IGNORECASE)
 
-PROMPT_CALIBRATE = "calibrate"   # instrument calibration (e.g. i1 Pro on its tile / cap)
+PROMPT_CALIBRATE = "calibrate"   # instrument calibration (e.g. Spyder X cap / i1 Pro on its tile)
 PROMPT_PLACE = "place"           # place the instrument on the screen
+
+
+def is_argyll_prompt(text: str) -> bool:
+    """True when `text` contains an interactive ArgyllCMS continue/retry prompt (not `take a reading:`)."""
+    return bool(_PROMPT_RE.search(text))
 
 
 def prompt_kind(text: str) -> str:
     """Classifies an ArgyllCMS console prompt (the text since the previous prompt).
 
-    Only the prompt itself counts (from its last "Place ..." line on): status lines before it such as
-    "Calibration complete" must not turn the placement prompt into a calibration prompt.
+    Only the prompt itself counts (from its last "Place ..." or "Calibration failed" line on): status lines
+    before it such as "Calibration complete" must not turn the placement prompt into a calibration prompt.
     """
-    start = text.rfind("Place ")
+    start = max(text.rfind("Place "), text.rfind("Calibration failed"))
     return PROMPT_CALIBRATE if _CALIBRATION_RE.search(text[start:] if start >= 0 else text) else PROMPT_PLACE
 
 

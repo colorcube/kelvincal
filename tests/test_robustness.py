@@ -41,12 +41,40 @@ if mode == "silent":
 if mode == "stubborn":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 tty.setcbreak(0)
+cal_prompt = (
+    "Spot read needs a calibration before continuing\\n\\n"
+    "Place cap on the instrument, or place on a dark surface,\\n"
+    "or place on the calibration reference,\\n"
+    " and then hit any key to continue,\\n"
+    " or hit Esc or Q to abort: "
+)
+if mode == "spyder_cal":
+    sys.stdout.write(cal_prompt); sys.stdout.flush()
+    k = os.read(0, 1)
+    if k in (b"q", b"Q", b"\\x1b", b""):
+        sys.exit(1)
+    if os.environ.get("FAKE_SPOTREAD_FAIL_ONCE") == "1":
+        sys.stdout.write("\\nCalibration failed with 'Ambient light level too high'\\nHit any key to retry, or Esc or Q to abort: ")
+        sys.stdout.flush()
+        k2 = os.read(0, 1)
+        if k2 in (b"q", b"Q", b"\\x1b", b""):
+            sys.exit(1)
+    sys.stdout.write("\\nCalibration complete\\n\\n"); sys.stdout.flush()
 prompt = "Place instrument on spot to be measured,\\nand hit [A-Z] to read white and setup FWA compensation (keyed to letter)\\nor hit 'q' to quit, or any other key to take a reading: "
 sys.stdout.write(prompt); sys.stdout.flush()
+did_mid_cal = False
 while True:
     key = os.read(0, 1)
     if key in (b"q", b""):
         sys.exit(0)
+    if mode == "mid_cal" and not did_mid_cal:
+        did_mid_cal = True
+        sys.stdout.write("\\n" + cal_prompt); sys.stdout.flush()
+        k = os.read(0, 1)
+        if k in (b"q", b"Q", b"\\x1b", b""):
+            sys.exit(1)
+        sys.stdout.write("\\nCalibration complete\\n\\n" + prompt); sys.stdout.flush()
+        continue
     if mode == "unplug":
         print("\\nInstrument access failed", flush=True)
         sys.exit(1)
@@ -150,6 +178,48 @@ class TestSpotreadSession(unittest.TestCase):
         self.assertEqual(processes.terminate_all(timeout_s=1.0), 1)
         self.assertIsNotNone(proc.poll())
         sensor.close()
+
+    def test_spyder_initial_and_retry_dark_calibration_prompts(self) -> None:
+        from kelvincal.argyll.dispread_runner import PROMPT_CALIBRATE, PROMPT_PLACE
+
+        prompts: list[tuple[str, bool]] = []
+        os.environ["FAKE_SPOTREAD_FAIL_ONCE"] = "1"
+        try:
+            with self._session(
+                "spyder_cal",
+                on_prompt=lambda kind, text: (prompts.append((kind, "failed" in text.lower())), True)[1],
+            ) as sensor:
+                m = sensor.measure_rgb((255, 255, 255))
+            self.assertAlmostEqual(m.Y, 100.0)
+            self.assertEqual(
+                prompts,
+                [
+                    (PROMPT_CALIBRATE, False),
+                    (PROMPT_CALIBRATE, True),
+                    (PROMPT_PLACE, False),
+                ],
+            )
+        finally:
+            os.environ.pop("FAKE_SPOTREAD_FAIL_ONCE", None)
+
+    def test_spyder_mid_session_dark_calibration_restores_patch_and_reads(self) -> None:
+        from kelvincal.argyll.dispread_runner import PROMPT_CALIBRATE, PROMPT_PLACE
+
+        events: list[str] = []
+        with self._session(
+            "mid_cal",
+            on_prompt=lambda kind, _text: (events.append(f"prompt:{kind}"), True)[1],
+        ) as sensor:
+            m = sensor.measure_rgb(
+                (128, 128, 128),
+                show_patch_fn=lambda rgb: events.append(f"patch:{rgb[0]}"),
+            )
+        self.assertAlmostEqual(m.Y, 100.0)
+        # Patch shown initially, then mid-session cap prompt, re-place prompt, patch restored, reading returned
+        self.assertEqual(
+            events,
+            ["patch:128", f"prompt:{PROMPT_CALIBRATE}", f"prompt:{PROMPT_PLACE}", "patch:128"],
+        )
 
 
 def _spin(ms: int = 100) -> None:

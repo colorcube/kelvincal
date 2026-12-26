@@ -172,6 +172,7 @@ class CalibrationPipeline:
         cancel_check: Callable[[], bool] | None = None,
         on_measurement_finished: Callable[[], None] | None = None,
         review_measurements: Callable[[Path], None] | None = None,
+        on_prompt: Callable[[str, str], bool] | None = None,
     ) -> StagedProfile:
         """Executes Phase 2 (patch measurement) and Phase 3 (ICC profile generation) in a staging folder.
 
@@ -269,7 +270,9 @@ class CalibrationPipeline:
                 # calibration curves to the RGB patch values sent to the hook while still embedding the
                 # CAL table into the resulting .ti3 so colprof writes the vcgt tag.
                 dispread_opts.extend(["-K", str(staged_cal)])
-            run_dispread(base_path, dispread_opts, total_patches, update_patch_fn, on_status_fn, cancel_check)
+            run_dispread(
+                base_path, dispread_opts, total_patches, update_patch_fn, on_status_fn, cancel_check, on_prompt
+            )
 
             staged_icc = staging_dir / f"{base_name}.icc"
             ti3_file = staging_dir / f"{base_name}.ti3"
@@ -292,16 +295,24 @@ class CalibrationPipeline:
                 text=True,
             )
             processes.register(colprof)
+            colprof_chunks: list[str] = []
             try:
-                while colprof.poll() is None:
+                while True:
                     if _cancelled():
                         raise PipelineCancelled()
-                    time.sleep(0.1)
+                    try:
+                        out_tail, _ = colprof.communicate(timeout=0.1)
+                        if out_tail:
+                            colprof_chunks.append(out_tail)
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
             except BaseException:
                 terminate(colprof)
                 raise
-            colprof_out, _ = colprof.communicate()
-            processes.unregister(colprof)
+            finally:
+                processes.unregister(colprof)
+            colprof_out = "".join(colprof_chunks)
             if colprof.returncode != 0:
                 raise RuntimeError(translate("Errors", "{tool} failed (exit code {code}):\n{output}").format(
                     tool="colprof", code=colprof.returncode, output=colprof_out))

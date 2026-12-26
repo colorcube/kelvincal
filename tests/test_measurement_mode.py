@@ -98,7 +98,10 @@ class ParsingTest(unittest.TestCase):
 
     def test_correction_kinds(self) -> None:
         self.assertEqual(correction_kinds("X-Rite i1 DisplayPro"), ("ccss", "ccmx"))
+        self.assertEqual(correction_kinds("Datacolor Spyder4"), ("ccss", "ccmx"))
         self.assertEqual(correction_kinds("Datacolor Spyder5"), ("ccss", "ccmx"))
+        self.assertEqual(correction_kinds("Datacolor SpyderX"), ("ccmx",))
+        self.assertEqual(correction_kinds("Datacolor SpyderX2"), ("ccmx",))
         self.assertEqual(correction_kinds("Datacolor Spyder3"), ("ccmx",))
         self.assertEqual(correction_kinds("X-Rite DTP94"), ("ccmx",))
         self.assertEqual(correction_kinds("X-Rite i1 Pro 2"), ())

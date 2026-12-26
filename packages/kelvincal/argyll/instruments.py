@@ -11,9 +11,9 @@ _PORT_RE = re.compile(r"^\s+(?P<index>\d+)\s*=\s*'(?P<port>[^'(]*?)\s*\((?P<name
 _VERSION_RE = re.compile(r"Version\s+(\d+(?:\.\d+)+)")
 # Spectrometers ArgyllCMS can use for emissive measurements (colorimeters: i1 Display, Spyder, DTP94, ...)
 _SPECTRO_RE = re.compile(r"i1 ?pro|i1 ?studio|colormunki(?! display)|spectro|jeti|specbos|ex1", re.IGNORECASE)
-# Colorimeters that can be calibrated with spectral samples (.ccss); older ones (DTP94, Spyder 2/3,
-# i1 Display 1/2, HCFR, ...) only take a correction matrix (.ccmx) made for the pair display/instrument.
-_CCSS_RE = re.compile(r"i1 ?display ?pro|colormunki display|i1 ?d3|spyder ?(4|5|x)|\bk-?10", re.IGNORECASE)
+# Colorimeters that can be calibrated with spectral samples (.ccss); filter-only / matrix-only models
+# (Spyder X / Spyder X2 / 2024, Spyder 2/3, DTP94, i1 Display 1/2, HCFR, ...) only accept built-in modes or .ccmx.
+_CCSS_RE = re.compile(r"i1 ?display ?pro|colormunki display|i1 ?d3|spyder ?[45](?![0-9a-z])|\bk-?10", re.IGNORECASE)
 # -y list of `spotread -?`: "    e                  i1D3: LCD White LED IPS (WLED AC LG Samsung)"
 _DISPLAY_TYPE_RE = re.compile(r"^\s*(?:-y\s+)?(?P<keys>[A-Za-z0-9](?:\|[A-Za-z0-9])*)\s+"
                               r"(?P<family>[^:\s][^:]*):\s*(?P<label>.+?)\s*$")

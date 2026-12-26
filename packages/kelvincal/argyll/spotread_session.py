@@ -13,6 +13,7 @@ import time
 from typing import Callable
 
 from kelvincal.argyll import processes
+from kelvincal.argyll.dispread_runner import PROMPT_CALIBRATE, PROMPT_PLACE, is_argyll_prompt, prompt_kind
 from kelvincal.argyll.processes import PipelineCancelled
 from kelvincal.core.i18n import translate
 from kelvincal.core.models import ColorMeasurement
@@ -55,6 +56,7 @@ class SpotreadSession(AbstractContextManager["SpotreadSession"]):
         settle_before_measure_s: float = 0.15,
         observer: str | None = None,
         cancel_check: Callable[[], bool] | None = None,
+        on_prompt: Callable[[str, str], bool] | None = None,
     ) -> None:
         self.display_type = display_type
         self.ccss_path = ccss_path
@@ -63,8 +65,11 @@ class SpotreadSession(AbstractContextManager["SpotreadSession"]):
         self.settle_before_measure_s = settle_before_measure_s
         # polled while waiting for spotread: a cancelled run must not sit out a hanging reading
         self.cancel_check = cancel_check
+        # optional UI callback for interactive calibration prompts (e.g. Spyder X dark cap calibration)
+        self.on_prompt = on_prompt
         self._proc: subprocess.Popen[bytes] | None = None
         self._master_fd: int | None = None
+        self._calibrated_in_read = False
 
     def __enter__(self) -> SpotreadSession:
         self.start()
@@ -77,6 +82,8 @@ class SpotreadSession(AbstractContextManager["SpotreadSession"]):
         """Starts `spotread -e` inside a PTY and waits until the reading prompt is ready.
 
         Retries briefly if `spotread` exits immediately (e.g. USB interface still releasing right after `dispread`).
+        If the instrument requires an initial dark/reference calibration (e.g. Datacolor Spyder X), `on_prompt`
+        guides the user to close the cap and then place the sensor back on the display.
         """
         spotread_bin = shutil.which("spotread")
         if not spotread_bin:
@@ -109,43 +116,64 @@ class SpotreadSession(AbstractContextManager["SpotreadSession"]):
             self._master_fd = master_fd
             processes.register(self._proc)
 
-            # Wait for the complete prompt "take a reading: " and allow 100 ms for tcsetattr()
+            # Wait for the complete prompt "take a reading: " (handling any dark/tile calibration prompts first)
             try:
-                out = self._read_until(pattern=r"take a reading:\s*$", timeout_s=timeout_s)
+                out = self._read_until(
+                    pattern=r"take a reading:\s*$",
+                    timeout_s=timeout_s,
+                    auto_confirm_prompts=True,
+                )
+                if re.search(r"take a reading:\s*$", out, re.IGNORECASE):
+                    time.sleep(0.10)
+                    if self._calibrated_in_read and self.on_prompt is not None:
+                        if not self.on_prompt(PROMPT_PLACE, ""):
+                            raise PipelineCancelled()
+                    return
             except BaseException:
                 self.close()
                 raise
-            # Without the prompt: fail if spotread is gone or silent. Other output (e.g. an instrument that asks
-            # for its own calibration first) is left to the first reading, as before.
-            if re.search(r"take a reading:\s*$", out, re.IGNORECASE):
-                time.sleep(0.10)
-                return
 
             try:
                 self._proc.wait(timeout=0.5)   # the PTY reports EOF slightly before the exit status
             except subprocess.TimeoutExpired:
                 pass
             ended = self._proc.poll() is not None
-            if ended or not out.strip():
-                self.close()
-                message = (translate("Errors", "spotread ended before it was ready (is the sensor connected?). "
-                                     "Output:\n{output}") if ended else
-                           translate("Errors", "spotread did not get ready within {seconds} s (sensor not "
-                                     "responding?). Output:\n{output}"))
-                last_error = RuntimeError(message.format(output=out.strip(), seconds=f"{timeout_s:g}"))
-                if ended and attempt + 1 < attempts and retry_delay_s > 0:
-                    time.sleep(retry_delay_s * (attempt + 1))
-                    continue
-                raise last_error
-            time.sleep(0.10)
-            return
+            self.close()
+            message = (translate("Errors", "spotread ended before it was ready (is the sensor connected?). "
+                                 "Output:\n{output}") if ended else
+                       translate("Errors", "spotread did not get ready within {seconds} s (sensor not "
+                                 "responding?). Output:\n{output}"))
+            last_error = RuntimeError(message.format(output=out.strip(), seconds=f"{timeout_s:g}"))
+            if ended and attempt + 1 < attempts and retry_delay_s > 0:
+                time.sleep(retry_delay_s * (attempt + 1))
+                continue
+            raise last_error
+
+    def _drain_trailing_prompt_bytes(self) -> str:
+        """Absorbs trailing prompt lines flushed right after 'hit any key to continue,' (e.g. 'or hit Esc or Q to abort:')."""
+        assert self._master_fd is not None
+        extra = ""
+        while True:
+            rlist, _, _ = select.select([self._master_fd], [], [], 0.03)
+            if self._master_fd not in rlist:
+                break
+            try:
+                chunk = os.read(self._master_fd, 4096).decode("utf-8", errors="replace")
+            except OSError:
+                break
+            if not chunk:
+                break
+            extra += chunk
+        return extra
 
     def _read_until(self, pattern: str, timeout_s: float, auto_confirm_prompts: bool = False) -> str:
         assert self._master_fd is not None
         buf = ""
+        pending = ""
+        self._calibrated_in_read = False
         deadline = time.monotonic() + timeout_s
         regex = re.compile(pattern, re.IGNORECASE | re.DOTALL)
-        prompt_re = re.compile(r"any (other )?key to continue[:\s]*$", re.IGNORECASE)
+        reading_re = re.compile(r"take a reading:\s*$", re.IGNORECASE)
 
         while time.monotonic() < deadline:
             if self.cancel_check is not None and self.cancel_check():
@@ -160,9 +188,25 @@ class SpotreadSession(AbstractContextManager["SpotreadSession"]):
                 if not chunk:
                     break
                 buf += chunk
+                pending += chunk
                 if regex.search(buf):
                     return buf
-                if auto_confirm_prompts and prompt_re.search(buf) and not re.search(r"take a reading:\s*$", buf, re.IGNORECASE):
+                if auto_confirm_prompts and is_argyll_prompt(pending) and not reading_re.search(buf):
+                    tail = self._drain_trailing_prompt_bytes()
+                    if tail:
+                        buf += tail
+                        pending += tail
+                        if regex.search(buf):
+                            return buf
+                    kind = prompt_kind(pending)
+                    prompt_text = pending
+                    pending = ""
+                    if self.on_prompt is not None:
+                        if not self.on_prompt(kind, prompt_text):
+                            raise PipelineCancelled()
+                    if kind == PROMPT_CALIBRATE:
+                        self._calibrated_in_read = True
+                    deadline = time.monotonic() + timeout_s
                     try:
                         os.write(self._master_fd, b" ")
                     except OSError:
@@ -194,14 +238,29 @@ class SpotreadSession(AbstractContextManager["SpotreadSession"]):
             except OSError:
                 break
 
-        # Send Space key to trigger measurement and wait for XYZ + next prompt
+        # Send Space key to trigger measurement; if spotread requests a mid-session dark calibration first
+        # (e.g. Spyder X after its cache expires) and returns to `take a reading:` without an XYZ result,
+        # ask the user to re-place the sensor, restore the patch, and trigger the actual reading.
         os.write(self._master_fd, b" ")
-        out = self._read_until(
-            r"Result is XYZ:.*?take a reading:\s*$",
-            timeout_s=timeout_s,
-            auto_confirm_prompts=True,
-        )
-        xyz = parse_spotread_xyz(out)
+        out = ""
+        for _attempt in range(2):
+            out = self._read_until(
+                r"(?:Result is XYZ:.*?take a reading:\s*$|Calibration complete.*?take a reading:\s*$)",
+                timeout_s=timeout_s,
+                auto_confirm_prompts=True,
+            )
+            xyz = parse_spotread_xyz(out)
+            if xyz is not None or not self._calibrated_in_read:
+                break
+            if self.on_prompt is not None and not self.on_prompt(PROMPT_PLACE, ""):
+                raise PipelineCancelled()
+            if show_patch_fn is not None:
+                show_patch_fn(rgb)
+            time.sleep(max(0.30, self.settle_before_measure_s))
+            os.write(self._master_fd, b" ")
+            xyz = None
+        else:
+            xyz = parse_spotread_xyz(out)
 
         if xyz is None:
             if self._proc.poll() is not None:
