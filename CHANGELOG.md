@@ -2,6 +2,12 @@
 
 All notable changes to KelvinCal are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.3.3 – 2026-12-26
+
+- **Spyder X / `dispread` & `dispcal` dark-calibration flow:** show a black *"Calibrating sensor …"* screen while ArgyllCMS performs dark/reference calibration and prompt the user to remove the cap and re-place the sensor before the first patch is displayed, even when `-Y p` skips Argyll's own reposition prompt (`#14`)
+- **Corrupt `.ti3` detection:** reject non-finite (`NaN`/`Inf`) or unparseable sensor readings right after `dispread` with an actionable error message instead of passing them through to `colprof` (`#14`)
+- **Expert tab splitter collapse:** prevent `MonitorsExpertPage` (and `PresetsPage`) from persisting unlaid-out `0 px` splitter states when quitting from Simple Mode, prevent `LogPanel` expansion from zeroing the upper pane, and automatically heal corrupted `expert/steps_vsplit` states from earlier releases (`#14`)
+
 ## 0.3.2 – 2026-12-26
 
 - **Spyder X / Spyder X2 support:** exclude Spyder X / X2 from `.ccss` auto-selection (matrix-only in ArgyllCMS) and handle ArgyllCMS dark/reference calibration and retry prompts interactively across `spotread`, `dispcal`, and `dispread` (fixes `#14`)

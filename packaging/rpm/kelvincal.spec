@@ -6,7 +6,7 @@
 %endif
 
 Name:           kelvincal
-Version:        0.3.2
+Version:        0.3.3
 Release:        1%{?dist}
 Summary:        Display calibration for KDE Plasma: DDC/CI hardware adjustment and ArgyllCMS profiling
 
@@ -129,6 +129,9 @@ PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -m unittest discover -s tes
 %{_datadir}/plasma/plasmoids/de.colorcube.kelvincal.applet/
 
 %changelog
+* Sat Dec 26 2026 René Fritz <rf@colorcube.de> - 0.3.3-1
+- Prompt to re-place sensor after dispread/dispcal dark calibration (#14), reject NaN/Inf .ti3 readings before colprof (#14), and prevent/heal collapsed 0 px Expert tab and Presets splitters (#14)
+
 * Sat Dec 26 2026 René Fritz <rf@colorcube.de> - 0.3.2-1
 - Fix Spyder X/X2 calibration prompt handling and .ccss exclusion (#14), make post-measurement outlier review async and drain colprof pipes, prevent Wayland patch text clipping (#14), auto-remeasure 1-3 isolated outliers once, and add Fedora 45 builds
 

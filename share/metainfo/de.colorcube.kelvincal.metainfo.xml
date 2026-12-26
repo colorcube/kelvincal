@@ -80,6 +80,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.3" date="2026-12-26" type="stable">
+      <description>
+        <p>Prompts to remove the cap and re-place the sensor after dark/reference calibration in dispread and dispcal (#14), rejects non-finite (NaN/Inf) .ti3 sensor readings with a clear message before colprof (#14), and prevents as well as auto-heals collapsed 0 px Expert tab and Presets splitter states (#14).</p>
+      </description>
+    </release>
     <release version="0.3.2" date="2026-12-26" type="stable">
       <description>
         <p>Fixes Spyder X/X2 calibration prompt handling and excludes .ccss auto-selection (#14), makes the post-measurement outlier review dialog asynchronous with continuous colprof pipe draining, prevents lower-left status text clipping on scaled Wayland fullscreen surfaces (#14), automatically re-measures 1–3 isolated outliers once, and adds Fedora 45 RPM builds.</p>

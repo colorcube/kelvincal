@@ -1,3 +1,12 @@
+kelvincal (0.3.3-1) unstable; urgency=medium
+
+  * Prompt to remove cap and re-place sensor after dark/reference calibration
+    in dispread and dispcal (#14), reject non-finite (NaN/Inf) readings in .ti3
+    before colprof (#14), and prevent/heal collapsed 0 px Expert tab and
+    Presets splitter states (#14).
+
+ -- René Fritz <rf@colorcube.de>  Sat, 26 Dec 2026 16:48:00 +0100
+
 kelvincal (0.3.2-1) unstable; urgency=medium
 
   * Fix Spyder X/X2 calibration prompt handling and exclude .ccss auto-selection
