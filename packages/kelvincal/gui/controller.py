@@ -212,8 +212,14 @@ WHITE_SETTLE_S = 1.0
 
 REVIEW_REMEASURE, REVIEW_ACCEPT, REVIEW_CANCEL = "remeasure", "accept", "cancel"
 MAX_REVIEW_ROUNDS = 3
+AUTO_REMEASURE_MAX_OUTLIERS = 3
 FINAL_CHECK_ROUNDS = 3   # Phase 1c: contrast corrections after 1b at most
 FINAL_CHECK_STEP = 2     # contrast step (%) when 1c finds clipping
+
+
+def _outlier_rank(check: MeasurementCheck) -> tuple[int, float]:
+    """Ordering key for comparing plausibility checks (smaller is better)."""
+    return (len(check.outliers), max((o.delta_e for o in check.outliers), default=0.0))
 
 
 class CalibrationController:
@@ -249,10 +255,12 @@ class CalibrationController:
         self.sensor_factory = sensor_factory or (
             lambda ccss: SpotreadSession(display_type=self.display_type, ccss_path=ccss,
                                          observer=self.color_observer,
-                                         cancel_check=lambda: self.cancel.cancelled))
+                                         cancel_check=lambda: self.cancel.cancelled,
+                                         on_prompt=self._instrument_prompt_handler()))
         # Decides what to do with implausible patches: REVIEW_REMEASURE / REVIEW_ACCEPT / REVIEW_CANCEL.
         # Without a reviewer (CLI) outliers are only reported.
         self.reviewer = reviewer
+        self._restore_active_view: Callable[[], None] | None = None
 
     # ------------------------------------------------------------------ helpers
 
@@ -279,11 +287,64 @@ class CalibrationController:
             self.cancel.cancel()
         self.cancel.checkpoint()
 
+    def _instrument_prompt_handler(self) -> Callable[[str, str], bool]:
+        """Guides the user through instrument dark/reference calibration prompts (e.g. Spyder X cap).
+
+        Routine placement prompts (`PROMPT_PLACE`) are skipped when the sensor is already on the screen,
+        but shown whenever a calibration prompt required taking the sensor off the display to close its cap.
+        """
+        from kelvincal.argyll.dispread_runner import PROMPT_CALIBRATE
+
+        details = " · ".join(d for d in (self.display.connector, self.display.model) if d)
+        needs_replacement = False
+
+        def handle(kind: str, text: str) -> bool:
+            nonlocal needs_replacement
+            if kind == PROMPT_CALIBRATE:
+                failed = "calibration failed" in text.lower() or "retry" in text.lower()
+                msg = (
+                    translate(
+                        "Controller",
+                        "Sensor calibration failed – close the protective cap tightly (no light) and press Space to retry",
+                    )
+                    if failed
+                    else translate(
+                        "Controller",
+                        "Calibrate the sensor: close its protective cap (or place it on its calibration tile), then press Space",
+                    )
+                )
+                self.observer.status(msg)
+                ok = self.patch_display.wait_for_placement(f"{msg}\n{details}", self.cancel)
+                if not ok:
+                    self.cancel.cancel()
+                    return False
+                needs_replacement = True
+                return True
+            if not needs_replacement:
+                return True
+            needs_replacement = False
+            place = translate(
+                "Controller",
+                "Remove the cap, place the sensor in the centre of the crosshair, then press Space",
+            )
+            self.observer.status(place)
+            ok = self.patch_display.wait_for_placement(f"{place}\n{details}", self.cancel)
+            if not ok:
+                self.cancel.cancel()
+                return False
+            if self._restore_active_view is not None:
+                self._restore_active_view()
+                time.sleep(PATCH_SETTLE_S)
+            return True
+
+        return handle
+
     def _measure(
         self, sensor: SpotreadSession, rgb: tuple[int, int, int], status: str
     ) -> ColorMeasurement:
         self.cancel.checkpoint()
         self.patch_display.show_patch(rgb, status)
+        self._restore_active_view = lambda: self.patch_display.show_patch(rgb, status)
         time.sleep(PATCH_SETTLE_S)
         return sensor.measure_rgb(rgb)
 
@@ -581,17 +642,55 @@ class CalibrationController:
     def _review_measurements(self, ti3_path: Path) -> None:
         """Checks the dispread data for outliers (mockup 1i) and re-measures them on request."""
         text = ti3_path.read_text(encoding="latin-1")
-        for attempt in range(MAX_REVIEW_ROUNDS):
-            data = parse_ti3(text)
-            check = check_measurements(data)
-            if check.ok:
-                if attempt:
-                    self.observer.status(translate("Controller", "Re-measured patches are plausible now."))
-                return
+        data = parse_ti3(text)
+        check = check_measurements(data)
+        if check.ok:
+            return
+        self.observer.status(translate(
+            "Controller", "Plausibility check: {count} of {total} patches deviate (ΔE00 > {threshold})."
+        ).format(count=len(check.outliers), total=len(data.patches), threshold=check.threshold))
+        auto_retried = False
+        if 1 <= len(check.outliers) <= AUTO_REMEASURE_MAX_OUTLIERS:
             self.observer.status(translate(
-                "Controller", "Plausibility check: {count} of {total} patches deviate (ΔE00 > {threshold})."
-            ).format(count=len(check.outliers), total=len(data.patches), threshold=check.threshold))
-            decision = self.reviewer(check, attempt) if self.reviewer else REVIEW_ACCEPT
+                "Controller", "Re-measuring {count} isolated outlier(s) automatically once …"
+            ).format(count=len(check.outliers)))
+            try:
+                candidate_text = replace_xyz(text, self._remeasure(data, [o.patch for o in check.outliers]))
+            except PipelineCancelled:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                self.observer.status(
+                    translate("Controller", "⚠ Automatic re-measure failed: {exc}").format(exc=exc)
+                )
+            else:
+                auto_retried = True
+                candidate_data = parse_ti3(candidate_text)
+                candidate_check = check_measurements(candidate_data)
+                if candidate_check.ok:
+                    ti3_path.write_text(candidate_text, encoding="latin-1")
+                    self.observer.status(translate("Controller", "Re-measured patches are plausible now."))
+                    return
+                if _outlier_rank(candidate_check) < _outlier_rank(check):
+                    text, data, check = candidate_text, candidate_data, candidate_check
+                    ti3_path.write_text(text, encoding="latin-1")
+                    self.observer.status(translate(
+                        "Controller", "Automatic re-measure improved the result, but {count} patch(es) still deviate."
+                    ).format(count=len(check.outliers)))
+                else:
+                    self.observer.status(translate(
+                        "Controller", "Automatic re-measure did not improve the result; keeping original values."
+                    ))
+        for attempt in range(MAX_REVIEW_ROUNDS):
+            if attempt:
+                data = parse_ti3(text)
+                check = check_measurements(data)
+                if check.ok:
+                    self.observer.status(translate("Controller", "Re-measured patches are plausible now."))
+                    return
+                self.observer.status(translate(
+                    "Controller", "Plausibility check: {count} of {total} patches deviate (ΔE00 > {threshold})."
+                ).format(count=len(check.outliers), total=len(data.patches), threshold=check.threshold))
+            decision = self.reviewer(check, attempt + (1 if auto_retried else 0)) if self.reviewer else REVIEW_ACCEPT
             if decision == REVIEW_CANCEL:
                 self.cancel.cancel()
                 raise PipelineCancelled()
@@ -606,6 +705,7 @@ class CalibrationController:
         """Measures `patches` again with spotread and returns XYZ on the scale of the .ti3 file."""
         scale = 100.0 / data.white_luminance if data.normalised and data.white_luminance else 1.0
         result: dict[str, tuple[float, float, float]] = {}
+        time.sleep(0.4)  # let dispread release the USB interface cleanly on slower HID colorimeters (Spyder)
         with self.sensor_factory(self.ccss_path) as sensor:
             for n, patch in enumerate(patches, start=1):
                 rgb = data.apply_cal(patch.rgb)
@@ -645,22 +745,26 @@ class CalibrationController:
             )
         )
         last: ColorMeasurement | None = None
-        with self.sensor_factory(self.ccss_path) as sensor:
-            while not is_done_fn():
-                self.cancel.checkpoint()
-                m = sensor.measure_rgb((255, 255, 255))
-                last = m
-                r_pct, g_pct, b_pct = m.rgb_balance_to_xy(*target_xy)
-                if update_fn is not None:
-                    update_fn(target_luminance, target_xy, m)
-                self.observer.whitepoint_reading(
-                    m, (None, round(r_pct), round(g_pct), round(b_pct)), target_xy  # type: ignore[arg-type]
-                )
-                for _ in range(3):
-                    if is_done_fn():
-                        break
+        self._restore_active_view = lambda: start_fn(target_luminance, target_xy)
+        try:
+            with self.sensor_factory(self.ccss_path) as sensor:
+                while not is_done_fn():
                     self.cancel.checkpoint()
-                    time.sleep(0.05)
+                    m = sensor.measure_rgb((255, 255, 255))
+                    last = m
+                    r_pct, g_pct, b_pct = m.rgb_balance_to_xy(*target_xy)
+                    if update_fn is not None:
+                        update_fn(target_luminance, target_xy, m)
+                    self.observer.whitepoint_reading(
+                        m, (None, round(r_pct), round(g_pct), round(b_pct)), target_xy  # type: ignore[arg-type]
+                    )
+                    for _ in range(3):
+                        if is_done_fn():
+                            break
+                        self.cancel.checkpoint()
+                        time.sleep(0.05)
+        finally:
+            self._restore_active_view = None
         return True, last
 
     def _software_calibration(
@@ -725,6 +829,7 @@ class CalibrationController:
                 update_patch_fn=on_patch,
                 on_status_fn=self.observer.status,
                 cancel_check=lambda: self.cancel.cancelled,
+                on_prompt=self._instrument_prompt_handler(),
             )
         except PipelineCancelled as exc:
             if out_dir is None:
@@ -774,6 +879,7 @@ class CalibrationController:
                 cancel_check=lambda: self.cancel.cancelled,
                 on_measurement_finished=on_measurement_finished,
                 review_measurements=self._review_measurements,
+                on_prompt=self._instrument_prompt_handler(),
             )
         except PipelineCancelled as exc:
             raise CalibrationCancelled() from exc
@@ -968,6 +1074,7 @@ class CalibrationController:
             status = translate("Controller", "Verification · {name} ({index}/{total})").format(
                 name=name, index=index, total=total)
             self.patch_display.show_patch(rgb, status, index / total)
+            self._restore_active_view = lambda: self.patch_display.show_patch(rgb, status, index / total)
             time.sleep(PATCH_SETTLE_S)
             self.cancel.checkpoint()
             m = sensor.measure_rgb(rgb)

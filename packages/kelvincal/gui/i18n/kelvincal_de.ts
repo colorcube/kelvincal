@@ -138,6 +138,18 @@
         <translation>Für beste Genauigkeit den Monitor ca. 30 min warmlaufen lassen</translation>
     </message>
     <message>
+        <source>Sensor calibration failed – close the protective cap tightly (no light) and press Space to retry</source>
+        <translation>Sensorkalibrierung fehlgeschlagen – Schutzkappe dicht schließen (kein Lichteinfall) und mit Leertaste erneut versuchen</translation>
+    </message>
+    <message>
+        <source>Calibrate the sensor: close its protective cap (or place it on its calibration tile), then press Space</source>
+        <translation>Sensor kalibrieren: Schutzkappe schließen (bzw. auf die Kalibrierkachel setzen) und Leertaste drücken</translation>
+    </message>
+    <message>
+        <source>Remove the cap, place the sensor in the centre of the crosshair, then press Space</source>
+        <translation>Kappe abnehmen, Sensor mittig auf das Fadenkreuz legen und Leertaste drücken</translation>
+    </message>
+    <message>
         <source>Original DDC values restored.</source>
         <translation>Ursprüngliche DDC-Werte wiederhergestellt.</translation>
     </message>
@@ -194,12 +206,28 @@
         <translation>⚠ DDC-Rückleseprüfung fehlgeschlagen: {exc}</translation>
     </message>
     <message>
+        <source>Re-measuring {count} isolated outlier(s) automatically once …</source>
+        <translation>Messe {count} vereinzelte(n) Ausreißer automatisch einmal nach …</translation>
+    </message>
+    <message>
+        <source>⚠ Automatic re-measure failed: {exc}</source>
+        <translation>⚠ Automatisches Nachmessen fehlgeschlagen: {exc}</translation>
+    </message>
+    <message>
         <source>Re-measured patches are plausible now.</source>
         <translation>Nachgemessene Felder sind jetzt plausibel.</translation>
     </message>
     <message>
         <source>Plausibility check: {count} of {total} patches deviate (ΔE00 &gt; {threshold}).</source>
         <translation>Plausibilitätsprüfung: {count} von {total} Feldern weichen ab (ΔE00 &gt; {threshold}).</translation>
+    </message>
+    <message>
+        <source>Automatic re-measure improved the result, but {count} patch(es) still deviate.</source>
+        <translation>Automatisches Nachmessen hat das Ergebnis verbessert, aber {count} Feld(er) weichen noch ab.</translation>
+    </message>
+    <message>
+        <source>Automatic re-measure did not improve the result; keeping original values.</source>
+        <translation>Automatisches Nachmessen brachte keine Verbesserung; ursprüngliche Werte werden beibehalten.</translation>
     </message>
     <message>
         <source>Outliers kept; computing the profile anyway.</source>

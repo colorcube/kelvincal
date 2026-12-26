@@ -110,7 +110,8 @@ def cmd_diag(args: argparse.Namespace) -> int:
 
                 ctl.sensor_factory = lambda ccss: SpotreadSession(
                     display_type=ctl.display_type, ccss_path=ccss, observer=args.observer,
-                    cancel_check=lambda: ctl.cancel.cancelled)
+                    cancel_check=lambda: ctl.cancel.cancelled,
+                    on_prompt=ctl._instrument_prompt_handler())
             return ctl.run_spot_check(args.raw)
 
         code, res = _run_controller_job(connector, job, args.ccss, args.auto_start)

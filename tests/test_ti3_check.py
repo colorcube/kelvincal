@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from kelvincal.argyll.ti3_check import check_measurements, parse_ti3, replace_xyz
 from kelvincal.core.models import ColorMeasurement, DisplayInfo
@@ -117,20 +118,28 @@ class Ti3CheckTest(unittest.TestCase):
 class _Sensor:
     """spotread stand-in: measures the simulated display in absolute cd/m²."""
 
-    def __init__(self) -> None:
+    def __init__(self, disturb_calls: int = 0, fail_first: bool = False) -> None:
         self.measured: list[tuple[int, int, int]] = []
+        self._disturb_calls = disturb_calls
+        self._fail_first = fail_first
 
     def __enter__(self):  # noqa: ANN204
+        if self._fail_first:
+            self._fail_first = False
+            raise RuntimeError("sensor disconnected")
         return self
 
     def __exit__(self, *exc) -> None:  # noqa: ANN002
         pass
 
-    def measure_rgb(self, rgb: tuple[int, int, int]) -> ColorMeasurement:
+    def measure_rgb(self, rgb: tuple[int, int, int], **_kw) -> ColorMeasurement:  # noqa: ANN003
         self.measured.append(rgb)
-        x, y, z = display_xyz(tuple(v * 100 / 255 for v in rgb))
+        xyz = display_xyz(tuple(v * 100 / 255 for v in rgb))
+        if self._disturb_calls > 0:
+            self._disturb_calls -= 1
+            xyz = popup(popup(xyz))  # worse than a single popup
         f = LUMINANCE / 100
-        return ColorMeasurement(rgb, x * f, y * f, z * f)
+        return ColorMeasurement(rgb, xyz[0] * f, xyz[1] * f, xyz[2] * f)
 
 
 class _Patch:
@@ -139,13 +148,25 @@ class _Patch:
 
 
 class ReviewLoopTest(unittest.TestCase):
-    def _run(self, decisions: list[str]) -> tuple[str, _Sensor, list[int], BaseException | None]:
-        sensor = _Sensor()
-        rounds: list[int] = []
+    def setUp(self) -> None:
+        self._sleep = patch("kelvincal.gui.controller.time.sleep")
+        self._sleep.start()
+        self.addCleanup(self._sleep.stop)
+
+    def _run(
+        self,
+        decisions: list[str],
+        victim_indices: list[int],
+        *,
+        disturb_calls: int = 0,
+        fail_first: bool = False,
+    ) -> tuple[str, str, _Sensor, list[tuple[int, int]], BaseException | None]:
+        sensor = _Sensor(disturb_calls=disturb_calls, fail_first=fail_first)
+        calls: list[tuple[int, int]] = []
 
         def reviewer(check, attempt: int) -> str:  # noqa: ANN001
-            rounds.append(len(check.outliers))
-            return decisions[min(attempt, len(decisions) - 1)]
+            calls.append((len(check.outliers), attempt))
+            return decisions[min(len(calls) - 1, len(decisions) - 1)]
 
         ctl = CalibrationController(
             display=DisplayInfo(connector="DP-1", drm_card_connector="c", edid_hash="x", i2c_bus=1),
@@ -158,19 +179,54 @@ class ReviewLoopTest(unittest.TestCase):
             path = Path(tmp) / "m.ti3"
             text = build_ti3()
             data = parse_ti3(text)
-            victim = data.patches[40]
-            path.write_text(replace_xyz(text, {victim.sample_id: popup(victim.xyz)}), encoding="latin-1")
+            victims = [data.patches[i] for i in victim_indices]
+            initial = replace_xyz(text, {v.sample_id: popup(v.xyz) for v in victims})
+            path.write_text(initial, encoding="latin-1")
             error: BaseException | None = None
             try:
                 ctl._review_measurements(path)
             except BaseException as exc:  # noqa: BLE001
                 error = exc
-            return path.read_text(encoding="latin-1"), sensor, rounds, error
+            return initial, path.read_text(encoding="latin-1"), sensor, calls, error
 
-    def test_remeasure_replaces_the_outlier(self) -> None:
-        text, sensor, rounds, error = self._run([REVIEW_REMEASURE])
+    def test_auto_remeasure_fixes_few_outliers_without_prompt(self) -> None:
+        _initial, text, sensor, calls, error = self._run([REVIEW_CANCEL], [30, 60])
         self.assertIsNone(error)
-        self.assertEqual(rounds, [1])                      # asked once, clean afterwards
+        self.assertEqual(calls, [])
+        self.assertEqual(len(sensor.measured), 2)
+        self.assertTrue(check_measurements(parse_ti3(text)).ok)
+
+    def test_auto_remeasure_does_not_run_for_many_outliers(self) -> None:
+        _initial, text, sensor, calls, error = self._run([REVIEW_REMEASURE], [20, 40, 60, 80])
+        self.assertIsNone(error)
+        self.assertEqual(calls, [(4, 0)])
+        self.assertEqual(len(sensor.measured), 4)
+        self.assertTrue(check_measurements(parse_ti3(text)).ok)
+
+    def test_auto_remeasure_falls_back_to_dialog_when_still_bad(self) -> None:
+        initial, text, sensor, calls, error = self._run(
+            [REVIEW_ACCEPT], [40], disturb_calls=1
+        )
+        self.assertIsNone(error)
+        self.assertEqual(calls, [(1, 1)])
+        self.assertEqual(len(sensor.measured), 1)
+        self.assertEqual(text, initial)  # worse reading was not written
+
+        # Manual re-measure afterwards fixes it cleanly.
+        _initial2, text2, sensor2, calls2, error2 = self._run(
+            [REVIEW_REMEASURE], [40], disturb_calls=1
+        )
+        self.assertIsNone(error2)
+        self.assertEqual(calls2, [(1, 1)])
+        self.assertEqual(len(sensor2.measured), 2)
+        self.assertTrue(check_measurements(parse_ti3(text2)).ok)
+
+    def test_auto_remeasure_sensor_error_falls_back_to_dialog(self) -> None:
+        _initial, text, sensor, calls, error = self._run(
+            [REVIEW_REMEASURE], [40], fail_first=True
+        )
+        self.assertIsNone(error)
+        self.assertEqual(calls, [(1, 0)])
         self.assertEqual(len(sensor.measured), 1)
         self.assertTrue(check_measurements(parse_ti3(text)).ok)
 
@@ -191,13 +247,15 @@ class ReviewLoopTest(unittest.TestCase):
         self.assertEqual(sensor.measured, [(255, round(0.8 * 255), round(0.6 * 255))])
 
     def test_accept_keeps_the_data(self) -> None:
-        text, sensor, rounds, error = self._run([REVIEW_ACCEPT])
+        initial, text, sensor, calls, error = self._run([REVIEW_ACCEPT], [20, 40, 60, 80])
         self.assertIsNone(error)
+        self.assertEqual(calls, [(4, 0)])
         self.assertEqual(sensor.measured, [])
+        self.assertEqual(text, initial)
         self.assertFalse(check_measurements(parse_ti3(text)).ok)
 
     def test_cancel_stops_the_pipeline(self) -> None:
-        _text, _sensor, _rounds, error = self._run([REVIEW_CANCEL])
+        _initial, _text, _sensor, _calls, error = self._run([REVIEW_CANCEL], [20, 40, 60, 80])
         self.assertEqual(type(error).__name__, "PipelineCancelled")
 
 
