@@ -2,6 +2,14 @@
 
 All notable changes to KelvinCal are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.3.2 – 2026-12-26
+
+- **Spyder X / Spyder X2 support:** exclude Spyder X / X2 from `.ccss` auto-selection (matrix-only in ArgyllCMS) and handle ArgyllCMS dark/reference calibration and retry prompts interactively across `spotread`, `dispcal`, and `dispread` (fixes `#14`)
+- **Post-measurement stability:** make the outlier review dialog asynchronous (`QueuedConnection` + `open()`) instead of blocking the Qt main loop via nested `exec()`, close the Wayland patch surface cleanly before showing the dialog, add a USB release settle delay before re-measuring, and drain `colprof` pipes continuously to prevent hangs before Phase 3
+- **Wayland patch window layout:** avoid desktop-offset `setGeometry()` on fullscreen Wayland surfaces and use DPI/overscan-safe margins and `QFontMetricsF` boxes so lower-left status text is never clipped on scaled outputs (`#14`)
+- **Automatic outlier retry:** automatically re-measure 1–3 isolated `.ti3` outliers once before opening the outlier dialog, keeping original values if a retry does not improve the result
+- **Packaging:** build Fedora 45 (`fc45`) RPM packages alongside Fedora 44, openSUSE Tumbleweed, and Debian Trixie
+
 ## 0.3.1 – 2026-11-21
 
 - **Bradford chromatic adaptation in verification:** adapt expected sRGB reference colours (`D65`) to the measured display whitepoint via the linear ICC/KWin Bradford transform before evaluating CIELAB $\Delta E_{00}$, eliminating systematic false errors (e.g. ~5.8 $\Delta E_{00}$ on 100 % Blue) when verifying `D50` or custom/visually shifted whitepoints

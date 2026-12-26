@@ -1,3 +1,13 @@
+kelvincal (0.3.2-1) unstable; urgency=medium
+
+  * Fix Spyder X/X2 calibration prompt handling and exclude .ccss auto-selection
+    (#14), make the post-measurement outlier dialog asynchronous and drain
+    colprof pipes, prevent Wayland patch window status text clipping (#14),
+    automatically re-measure 1-3 isolated outliers once, and add Fedora 45 RPM
+    builds.
+
+ -- René Fritz <rf@colorcube.de>  Sat, 26 Dec 2026 12:25:00 +0100
+
 kelvincal (0.3.1-1) unstable; urgency=medium
 
   * Apply ICC Bradford chromatic adaptation in verification for D50 and custom

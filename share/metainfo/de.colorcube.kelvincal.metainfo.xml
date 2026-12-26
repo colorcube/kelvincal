@@ -80,6 +80,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.2" date="2026-12-26" type="stable">
+      <description>
+        <p>Fixes Spyder X/X2 calibration prompt handling and excludes .ccss auto-selection (#14), makes the post-measurement outlier review dialog asynchronous with continuous colprof pipe draining, prevents lower-left status text clipping on scaled Wayland fullscreen surfaces (#14), automatically re-measures 1–3 isolated outliers once, and adds Fedora 45 RPM builds.</p>
+      </description>
+    </release>
     <release version="0.3.1" date="2026-11-21" type="stable">
       <description>
         <p>Applies ICC Bradford chromatic adaptation in ΔE00 verification for non-D65 targets (such as D50), fixes batch workflow selection in Simple Mode, tunes default dispcal quality to Low (-ql) for fast Phase 1s calibration, prevents duplicate I²C scans during preset activation, and completes German translations.</p>
